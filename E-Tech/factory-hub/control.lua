@@ -156,6 +156,25 @@ local function hub_data()
     return data
 end
 
+-- Session-local cache of the four per-kind work lists collect_records builds,
+-- keyed by data.device_gen. NOT in storage: it holds the same record tables
+-- storage already owns, and rebuilding it from data.hubs is deterministic, so
+-- every client reaches identical lists.
+--
+-- WHY: collect_records walks the WHOLE hub table, and on a real base that table
+-- is dominated by export filters - one per factory, 214 on Eli's save - which
+-- are passive and get no work pass at all. Rebuilding four arrays out of a
+-- 214-entry walk twice a second, forever, to produce lists that only change when
+-- a device is built or mined, is pure garbage.
+local records_cache = nil
+
+-- Every add to / removal from data.hubs goes through here.
+local function bump_devices()
+    local data = hub_data()
+    data.device_gen = (data.device_gen or 0) + 1
+    records_cache = nil
+end
+
 local function factorissimo_available()
     return remote.interfaces["factorissimo"] ~= nil
 end
@@ -218,6 +237,42 @@ local function factory_label(id)
     return {"gui-etech-hub.factory-n", id}
 end
 
+-- Which of the four SLOT_TICKS phases a tick falls on. Phase 2 is the
+-- maintenance pass - the factory rescan (~40 ms) and the proxy scan (~23 ms) -
+-- and is far and away the most expensive of the four.
+local MAINTENANCE_PHASE = 2
+local function slot_phase(tick)
+    return math.floor(tick / SLOT_TICKS) % 4
+end
+
+-- Next pull tick for a device, never landing on the maintenance phase.
+--
+-- PULL_TICKS is exactly 4 * SLOT_TICKS, so adding it PRESERVES the phase: a
+-- device that once pulls on phase 2 pulls on phase 2 forever, stacking its pull
+-- onto the most expensive slot in the cycle. One SLOT_TICKS nudge moves it off
+-- permanently and costs that device a single 30-tick-late pass, once.
+--
+-- The old comment here claimed phase 0 was reserved for pulls. It never was:
+-- next_pull was seeded from an arbitrary game.tick, so which phase a device
+-- landed on was pure chance and roughly a quarter of them chose phase 2. Pulls
+-- cannot all be forced ONTO one phase either - phase 0 comes round once per
+-- PULL_TICKS, so that would put every outlet back on the same tick, which is
+-- the pile-up the per-device scheduler exists to prevent. Spread over the other
+-- three is the most that is available.
+local function pull_slot_after(tick)
+    local t = tick + PULL_TICKS
+    if slot_phase(t) == MAINTENANCE_PHASE then t = t + SLOT_TICKS end
+    return t
+end
+
+-- Seed for a device that has never pulled: spread by unit_number, same
+-- maintenance-phase exclusion.
+local function pull_slot_seed(unit_number)
+    local t = game.tick + (unit_number % 4) * SLOT_TICKS
+    if slot_phase(t) == MAINTENANCE_PHASE then t = t + SLOT_TICKS end
+    return t
+end
+
 local function register_device(entity, copy_from)
     local data = hub_data()
     local record = {
@@ -237,15 +292,16 @@ local function register_device(entity, copy_from)
         record.fluid_filter = copy_from.fluid_filter
         record.min_quality = copy_from.min_quality
     end
-    -- Spread this device's pull across the four slot ticks of a PULL_TICKS
-    -- cycle, deterministically from its unit_number. Two outlets built in the
-    -- same second otherwise pull on the same tick forever, and their caches
-    -- expire together too - see the scheduler in on_slot_tick.
-    record.next_pull = game.tick + (entity.unit_number % 4) * SLOT_TICKS
+    -- Spread this device's pull across the slot ticks of a PULL_TICKS cycle,
+    -- deterministically from its unit_number. Two outlets built in the same
+    -- second otherwise pull on the same tick forever, and their caches expire
+    -- together too - see the scheduler in on_slot_tick.
+    record.next_pull = pull_slot_seed(entity.unit_number)
     data.hubs[entity.unit_number] = record
     -- devices are logistic-containers themselves (an inlet placed inside a
     -- factory is a valid requester target) — invalidate chest caches too
     data.chest_gen = (data.chest_gen or 0) + 1
+    bump_devices()
     script.register_on_object_destroyed(entity)
     return record
 end
@@ -860,9 +916,29 @@ end
 local function ensure_export_filter(factory)
     local inside = factory.inside_surface
     if not (inside and inside.valid) then return end
+    local position = export_filter_position(factory)
+    -- ADOPT BEFORE CREATING. The caller decides a factory needs a filter from
+    -- export_filters_by_factory(), which resolves factory <- device through
+    -- Factorissimo's find_surrounding_factory_by_surface_index. That call fails
+    -- SAFE (nil), and the filter deliberately sits OUTSIDE the interior wall, so
+    -- a filter this mod cannot attribute to its factory reads as "not fitted"
+    -- forever. Without this check that produced a fresh filter every maintenance
+    -- pass, stacked invisibly on one tile - the prototype has an empty
+    -- collision_mask, so create_entity will never refuse the duplicate.
+    local found = inside.find_entities_filtered {
+        name = EXPORT_FILTER_NAME,
+        area = {{position.x - 0.4, position.y - 0.4}, {position.x + 0.4, position.y + 0.4}},
+        limit = 1,
+    }[1]
+    if found then
+        local existing = hub_data().hubs[found.unit_number] or register_device(found)
+        -- stamp the id we already know, so the failing lookup is never retried
+        existing.factory_id = factory.id
+        return found
+    end
     local entity = inside.create_entity {
         name = EXPORT_FILTER_NAME,
-        position = export_filter_position(factory),
+        position = position,
         force = factory.building.force,
     }
     if not entity then return end
@@ -3859,8 +3935,24 @@ end
 -- profiled at 10-46 ms every 2 s (a visible hitch); spreading the phases —
 -- and pre-warming the expensive caches in their own phase — is the fix.
 
+-- Cheap safety net for an entity that died without on_object_destroyed reaching
+-- us (surface deletion, a mod destroying it, an older save). Scans only the
+-- cached work lists - the real devices, a handful - never the filters.
+local function cache_lists_valid(cache)
+    for i = 1, #cache.outlets do if not cache.outlets[i].entity.valid then return false end end
+    for i = 1, #cache.inlets do if not cache.inlets[i].entity.valid then return false end end
+    for i = 1, #cache.sensors do if not cache.sensors[i].entity.valid then return false end end
+    for i = 1, #cache.fluids do if not cache.fluids[i].entity.valid then return false end end
+    return true
+end
+
 local function collect_records()
     local data = hub_data()
+    local gen = data.device_gen or 0
+    local cache = records_cache
+    if cache and cache.gen == gen and cache_lists_valid(cache) then
+        return cache.outlets, cache.inlets, cache.sensors, cache.fluids
+    end
     local outlets, inlets, sensors, fluids = {}, {}, {}, {}
     for unit_number, record in pairs(data.hubs) do
         if record.entity.valid then
@@ -3882,6 +3974,10 @@ local function collect_records()
             data.hubs[unit_number] = nil
         end
     end
+    records_cache = {
+        gen = gen, outlets = outlets, inlets = inlets,
+        sensors = sensors, fluids = fluids,
+    }
     return outlets, inlets, sensors, fluids
 end
 
@@ -3954,12 +4050,19 @@ local function maintenance_pass(outlets, inlets, sensors, fluids)
                     if budget > 0 and ensure_export_filter(factory) then
                         budget = budget - 1
                     end
-                else
+                elseif move_budget > 0 then
                     local want = export_filter_position(factory)
                     local at = entity.position
                     if math.abs(at.x - want.x) > 0.01 or math.abs(at.y - want.y) > 0.01 then
                         entity.teleport(want)
-                        budget = budget - 1
+                        -- move_budget, NOT budget. Until 0.32.7 this decremented
+                        -- the CREATE budget, which meant two relocations starved
+                        -- filter creation for the rest of the pass, the teleport
+                        -- itself was never actually capped (this branch had no
+                        -- budget test at all), and because move_budget was never
+                        -- touched the loop's break below could never fire - so
+                        -- every factory was walked every pass regardless.
+                        move_budget = move_budget - 1
                     end
                 end
             end
@@ -4016,11 +4119,12 @@ local function on_slot_tick(event)
     --
     -- next_pull is seeded from unit_number at registration, so the spread is
     -- deterministic - identical on every client, unlike anything random.
+    -- pull_slot_after also keeps a device off the maintenance phase; see there.
     local due = {}
     for _, record in pairs(outlets) do
         if event.tick >= (record.next_pull or 0) then
             due[#due + 1] = record
-            record.next_pull = event.tick + PULL_TICKS
+            record.next_pull = pull_slot_after(event.tick)
         end
     end
     if #due > 0 then
@@ -4033,8 +4137,8 @@ local function on_slot_tick(event)
         end
     end
 
-    -- Phase 0 is now left free for outlet pulls; the other three keep their
-    -- slots. collect_records above also sweeps records whose entity is gone.
+    -- Outlet pulls are spread over phases 0, 1 and 3 (see pull_slot_after);
+    -- this phase switch owns the rest of the cycle's work.
     local prof = data.profiling and helpers.create_profiler()
     local label
     if phase == 1 then
@@ -4129,6 +4233,9 @@ local function adopt_existing()
     -- demand, and the index re-registers destroy hooks on rebuild anyway.
     -- gunit entries whose destroy events fire later no-op harmlessly.
     local data = hub_data()
+    -- kinds may have been re-mapped and devices adopted below; the work-list
+    -- cache is rebuilt from scratch on the next pass
+    bump_devices()
     data.gindex, data.gunit, data.proxies, data.ghosts = nil, nil, nil, nil
     -- invalidate every device's interior-chest cache too (prototype
     -- logistic_mode is frozen into the entries; mods may have changed it)
@@ -4152,7 +4259,7 @@ local function adopt_existing()
                     -- Seed the same way a fresh one would, so an existing save
                     -- gets the stagger without needing anything rebuilt.
                     record.next_pull = record.next_pull
-                        or (game.tick + (entity.unit_number % 4) * SLOT_TICKS)
+                        or pull_slot_seed(entity.unit_number)
                     -- (The 0.17.0 legacy-field cleanup that lived here was
                     -- dropped in 0.21.1, per its own two-minor-version
                     -- policy. Those fields are never read, so any save still
@@ -4218,7 +4325,11 @@ M.events = {
     [defines.events.on_object_destroyed] = function(event)
         if event.useful_id then
             gindex_on_ghost_gone(event.useful_id)
-            hub_data().hubs[event.useful_id] = nil
+            local hubs = hub_data().hubs
+            if hubs[event.useful_id] then
+                hubs[event.useful_id] = nil
+                bump_devices()
+            end
         end
     end,
 }

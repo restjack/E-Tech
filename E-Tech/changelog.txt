@@ -1,4 +1,27 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.32.7
+Date: 2026-08-10
+  Bugfixes:
+    - Export filters: relocating a filter no longer stops new ones being fitted in the
+      same pass. The move budget added in 0.32.6 was never actually spent - relocation
+      decremented the CREATE budget instead - so two out-of-place filters used it up and
+      any factory still missing a filter waited for the next pass. The relocation cap
+      itself was also not applied, and the sweep's early exit could never trigger, so
+      every factory was walked on every maintenance pass.
+    - A factory whose filter cannot be traced back to it no longer collects a duplicate
+      filter every pass. The trace goes through Factorissimo and fails safe, and the
+      filter has no collision box, so nothing stopped identical devices stacking on one
+      tile. The fit now adopts whatever is already on the target tile.
+  Optimizations:
+    - Outlet pulls are never scheduled onto the maintenance slot, so a pull can no
+      longer land on the same tick as the factory rescan. Which slot a device used was
+      previously down to whatever tick it happened to be built on.
+    - The per-kind device lists are cached and rebuilt only when a device is added or
+      removed, instead of being rebuilt from the whole device table twice a second. On
+      a base with hundreds of factories that table is almost entirely export filters,
+      which take no work pass at all.
+
+---------------------------------------------------------------------------------------------------
 Version: 0.32.6
 Date: 2026-08-10
   Bugfixes:

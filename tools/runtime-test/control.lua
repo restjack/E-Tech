@@ -135,6 +135,115 @@ local function assert_coverage(t)
             (#unfitted > 0 and (" - missing at " .. table.concat(unfitted, " ")) or ""))
 end
 
+-- The export filter fitted into a factory, or nil. Same strip box
+-- assert_coverage uses: the filter lives out past the door wall.
+local function filter_in(factory)
+    if not (factory and factory.inside_surface and factory.inside_surface.valid) then
+        return nil
+    end
+    local half = (factory.layout and factory.layout.inside_size or 30) / 2 + STRIP
+    return factory.inside_surface.find_entities_filtered {
+        name = "etech-factory-export-filter",
+        area = {{factory.inside_x - half, factory.inside_y - half},
+                {factory.inside_x + half, factory.inside_y + half}},
+    }[1]
+end
+
+local DISPLACE_BY = 3     -- tiles off the anchor; the sweep's tolerance is 0.01
+local DISPLACE_WAIT = 110 -- see the clock: makes the window exactly ONE pass
+
+-- Knock the sweep's two jobs out of alignment on purpose: shove two filters off
+-- their anchor and delete a third outright, all in the same tick. The next
+-- maintenance pass then has to relocate two AND create one.
+--
+-- 0.32.6 could not. Relocation decremented the CREATE budget (2/pass) instead of
+-- its own, so two displaced filters spent it and the missing filter was not
+-- built until the pass after - while the declared move budget of 20 sat unused.
+-- Only the interaction shows it: relocation alone still worked, creation alone
+-- still worked, and coverage from a clean start (what the existing assertions
+-- do) never puts the two in the same pass.
+-- WHICH factory loses its filter matters, and this is the part that took a
+-- second run to get right. The sweep walks the outlet's factory list in order
+-- and the leaked budget is spent as it goes, so a missing filter sitting EARLY
+-- in that list is created before the teleports have taken the budget away and
+-- the bug hides completely - which is exactly what the first version of this
+-- test did: it deleted the last extra's filter and passed against the bug.
+--
+-- So delete from the FIRST extra factory and displace the rest. The list order
+-- is Factorissimo's and E-Tech's business, not something this test should
+-- encode, so the assertion below is written to fail loudly if the arrangement
+-- ever stops reproducing rather than to quietly assume it still does.
+local function displace_filters(t)
+    local moved, deleted_at, deleted_from = {}, nil, nil
+    for _, building in pairs(t.extra or {}) do
+        if building and building.valid then
+            local factory = factory_of(building)
+            local filter = factory and filter_in(factory)
+            if filter then
+                local at = filter.position
+                if not deleted_at then
+                    -- the exact tile a replacement has to appear on. Checked by
+                    -- position rather than by the strip box, because a displaced
+                    -- neighbour could otherwise drift into that box and read as
+                    -- this factory's filter.
+                    deleted_at = {x = at.x, y = at.y}
+                    deleted_from = building
+                    filter.destroy()
+                else
+                    moved[#moved + 1] = {
+                        entity = filter,
+                        anchor = {x = at.x, y = at.y},
+                    }
+                    filter.teleport({at.x + DISPLACE_BY, at.y})
+                end
+            end
+        end
+    end
+    t.displaced = moved
+    t.deleted_at = deleted_at
+    t.deleted_from = deleted_from
+end
+
+local function assert_relocation(t)
+    local moved = t.displaced or {}
+    -- Setup has to be reported, not skipped: two of the three extra factories
+    -- displaced and one deleted, or this proves nothing.
+    if #moved ~= 2 or not t.deleted_at then
+        check("relocation test set up (2 filters displaced, 1 deleted)", false,
+            #moved .. " displaced, deleted=" .. tostring(t.deleted_at ~= nil))
+        return
+    end
+
+    local back = 0
+    for _, m in pairs(moved) do
+        if m.entity.valid
+            and math.abs(m.entity.position.x - m.anchor.x) < 0.01
+            and math.abs(m.entity.position.y - m.anchor.y) < 0.01 then
+            back = back + 1
+        end
+    end
+    check("displaced export filters are teleported back onto their anchor",
+        back == #moved, back .. " of " .. #moved .. " back in place")
+
+    local refitted = false
+    if t.deleted_from and t.deleted_from.valid then
+        local factory = factory_of(t.deleted_from)
+        local surface = factory and factory.inside_surface
+        if surface and surface.valid then
+            local a = t.deleted_at
+            refitted = surface.find_entities_filtered {
+                name = "etech-factory-export-filter",
+                area = {{a.x - 0.4, a.y - 0.4}, {a.x + 0.4, a.y + 0.4}},
+            }[1] ~= nil
+        end
+    end
+    check("a deleted filter is rebuilt in the same pass that relocates others",
+        refitted,
+        "no filter at " .. string.format("%.1f,%.1f", t.deleted_at.x, t.deleted_at.y) ..
+        " one maintenance pass after 2 others were displaced" ..
+        " (relocation is spending the creation budget)")
+end
+
 local function build_world()
     storage.t = {}
     local t = storage.t
@@ -335,6 +444,27 @@ script.on_nth_tick(60, function()
     if not t.coverage_done and game.tick - t.built >= COVERAGE_TICK then
         t.coverage_done = true
         assert_coverage(t)
+    end
+
+    -- Relocation vs creation, in ONE maintenance pass.
+    --
+    -- The window has to contain exactly one pass or the test proves nothing: a
+    -- second pass cleans up whatever the first one starved, and the bug reads as
+    -- a pass. E-Tech's maintenance is phase 2 of a 4-slot, 30-tick cycle, so it
+    -- runs on ticks where tick % 120 == 60. Starting only on a 120-ALIGNED tick
+    -- puts the next pass at +60 and the one after at +180; checking at +120
+    -- (this clock is 60-tick, so DISPLACE_WAIT of 110 lands there) sees the
+    -- first and not the second. That check tick is itself phase 0, so E-Tech
+    -- does no maintenance on it and handler order between the two mods cannot
+    -- matter either.
+    if t.coverage_done and not t.displace_started and game.tick % 120 == 0 then
+        t.displace_started = game.tick
+        displace_filters(t)
+    end
+    if t.displace_started and not t.relocation_done
+        and game.tick - t.displace_started >= DISPLACE_WAIT then
+        t.relocation_done = true
+        assert_relocation(t)
     end
 
     -- Wait for E-Tech to fit the factory's export filter, write the rule into
