@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.32.8
+Date: 2026-11-27
+  Changes:
+    - Teleporter "jump back to last pad" now defaults to SHIFT + J. It was SHIFT + R, which is
+      vanilla's reverse-rotate key. Rebind it under Settings > Controls > Mods; if you already
+      rebound it, your binding is kept.
+---------------------------------------------------------------------------------------------------
 Version: 0.32.7
 Date: 2026-08-10
   Bugfixes:

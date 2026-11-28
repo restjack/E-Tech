@@ -201,7 +201,7 @@ local jump_back_hotkey =
 {
   type = "custom-input",
   name = names.hotkeys.jump_back,
-  key_sequence = "SHIFT + R",
+  key_sequence = "SHIFT + J",
   localised_name = {"etech-tp-jump-back-hotkey-name"},
   localised_description = {"etech-tp-jump-back-hotkey-description"},
 }
