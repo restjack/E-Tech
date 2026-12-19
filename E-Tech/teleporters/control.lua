@@ -204,10 +204,28 @@ local make_rename_frame = function(player, caption)
   textfield.style.horizontally_stretchable = true
   textfield.focus()
   textfield.select_all()
-  util.register_gui(script_data.button_actions, textfield, {type = "confirm_rename_textfield", textfield = textfield, flying_text = text, tag = param.tag})
+
+  -- Custom group, edited in the same dialog as the name: it is the same kind
+  -- of thing (a force-wide label on the pad) and needs no gesture of its own.
+  -- The tooltip lists the groups already in use, so a typo does not quietly
+  -- start a second group.
+  local existing, seen = {}, {}
+  for _, other in pairs (teleporters) do
+    if other.group and not seen[other.group] then
+      seen[other.group] = true
+      existing[#existing + 1] = other.group
+    end
+  end
+  table.sort(existing)
+  local group_field = frame.add{type = "textfield", text = param.group or "",
+    tooltip = {"etech-tp-pad-group-tooltip", (#existing > 0) and table.concat(existing, ", ") or "-"}}
+  group_field.style.width = 120
+
+  util.register_gui(script_data.button_actions, textfield, {type = "confirm_rename_textfield", textfield = textfield, group_field = group_field, flying_text = text, tag = param.tag})
+  util.register_gui(script_data.button_actions, group_field, {type = "confirm_rename_textfield", textfield = textfield, group_field = group_field, flying_text = text, tag = param.tag})
 
   local confirm = frame.add{type = "sprite-button", sprite = "utility/enter", style = "tool_button", tooltip = {"gui-train-rename.perform-change"}}
-  util.register_gui(script_data.button_actions, confirm, {type = "confirm_rename_button", textfield = textfield, flying_text = text, tag = param.tag})
+  util.register_gui(script_data.button_actions, confirm, {type = "confirm_rename_button", textfield = textfield, group_field = group_field, flying_text = text, tag = param.tag})
 
 end
 
@@ -772,10 +790,14 @@ local make_teleporter_gui = function(player, source)
 
   -- Group by surface, or one flat list. Defaults to grouped; the flat list is
   -- one click away for anyone who reads the whole window at a glance.
-  local grouped = script_data.group_mode[player.index] ~= 2
+  -- 3 = custom groups (set per pad in the rename dialog); pads with no group
+  -- fall back to their surface section underneath the custom ones.
+  local group_mode = script_data.group_mode[player.index] or 1
+  local grouped = group_mode ~= 2
+  local custom_groups = group_mode == 3
   local group_dropdown = filter_flow.add{type = "drop-down",
-    items = {{"etech-tp-group-surface"}, {"etech-tp-group-none"}},
-    selected_index = grouped and 1 or 2,
+    items = {{"etech-tp-group-surface"}, {"etech-tp-group-none"}, {"etech-tp-group-custom"}},
+    selected_index = group_mode,
     tooltip = {"etech-tp-group-tooltip"}}
   util.register_gui(script_data.button_actions, group_dropdown, {type = "group_mode"})
 
@@ -980,7 +1002,10 @@ local make_teleporter_gui = function(player, source)
   -- surface name: a planet earns its own section, every space platform shares
   -- one, and Factorissimo interiors share another. Four ships would otherwise
   -- be four one-row sections, and a fifth would add a fifth.
-  local section_of = function(pad_surface)
+  local section_of = function(pad_surface, record)
+    if custom_groups and record.group then
+      return "group:" .. record.group, record.group, 0
+    end
     if pad_surface.platform then
       return "platforms", {"etech-tp-section-platforms"}, 3
     end
@@ -1016,13 +1041,13 @@ local make_teleporter_gui = function(player, source)
         show = favorites[teleporter_entity.unit_number] and true or false
       end
       if show then
-        local key, label, rank = section_of(pad_surface)
+        local key, label, rank = section_of(pad_surface, teleporter)
         if not grouped then
           key, label, rank = "all", nil, 1
         end
         local section = sections[key]
         if not section then
-          section = { key = key, label = label, rank = rank, icon = surface_icon(pad_surface), entries = {} }
+          section = { key = key, label = label, rank = rank, icon = (rank == 0) and "" or surface_icon(pad_surface), entries = {} }
           sections[key] = section
           section_order[#section_order + 1] = section
         end
@@ -1059,6 +1084,9 @@ local make_teleporter_gui = function(player, source)
       local surface_label_value = get_surface_label(pad_surface)
       if type(surface_label_value) == "string" and surface_label_value ~= pad_surface.name then
         searchable = searchable .. " " .. surface_label_value
+      end
+      if teleporter.group then
+        searchable = searchable .. " " .. teleporter.group
       end
       local button = holding_table.add{type = "button", name = "_"..name, tags = {etech_search = searchable}}
       -- Buttons clip their children to the button's own size, so the height
@@ -1124,7 +1152,9 @@ local make_teleporter_gui = function(player, source)
       -- the shared Platforms / Factory floors sections, or when it was last
       -- used for a pad on another world. Ungrouped, there is no header left to
       -- carry the surface, so it goes back on the tile.
+      -- A custom group can span surfaces, so its header names no surface.
       local shared_section = pad_surface.platform ~= nil or factorissimo_interior(pad_surface)
+        or (custom_groups and teleporter.group ~= nil)
       local sub_caption
       if pad_surface == here_surface then
         local dist = util.distance(anchor_position, position)
@@ -1406,6 +1436,12 @@ local apply_pad_rename = function(event, param)
   if new_name == "" or (new_name ~= old_name and not is_name_available(player.force, new_name)) then
     player.print({"etech-tp-name-already-taken"})
     return
+  end
+
+  local record = (script_data.networks[player.force.name] or {})[old_name]
+  if record and param.group_field and param.group_field.valid then
+    local group = param.group_field.text:match("^%s*(.-)%s*$")
+    record.group = (group ~= "") and group or nil
   end
 
   close_gui(get_rename_frame(player))
@@ -1825,7 +1861,8 @@ local on_built_entity = function(event)
     end
     name = target
   end
-  local teleporter_data = {teleporter = entity}
+  local group = event.tags and event.tags.etech_tp_group
+  local teleporter_data = {teleporter = entity, group = (type(group) == "string" and group ~= "") and group or nil}
   network[name] = teleporter_data
   script_data.teleporter_map[entity.unit_number] = teleporter_data
   get_energy_interface(teleporter_data, entity)
@@ -2431,6 +2468,10 @@ local on_player_setup_blueprint = function(event)
       local name = get_pad_name(entity)
       if name then
         bp.set_blueprint_entity_tag(index, "etech_tp_name", name)
+      end
+      local record = script_data.teleporter_map[entity.unit_number]
+      if record and record.group then
+        bp.set_blueprint_entity_tag(index, "etech_tp_group", record.group)
       end
     end
   end

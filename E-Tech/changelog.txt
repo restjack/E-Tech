@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.33.0
+Date: 2026-12-19
+  Features:
+    - Teleporters: custom pad groups. Shift + right-click a pad (or the rename button on the pad
+      you stand on) and type a group name in the new box next to the name. Pick "Group: custom"
+      in the destination window and your groups are listed first, each as its own collapsible
+      section; pads without a group stay under their surface as before. Groups are shared with
+      your force, can mix pads from any planet, platform or factory floor, survive renames,
+      are carried in blueprints, and are searchable. Requested by speedyquader.
+---------------------------------------------------------------------------------------------------
 Version: 0.32.8
 Date: 2026-11-27
   Changes:
