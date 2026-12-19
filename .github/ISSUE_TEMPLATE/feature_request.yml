@@ -1,0 +1,31 @@
+name: Feature request
+description: An idea for something new in E-Tech, or a change to something that is there.
+title: "[Idea]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for the idea! Please check the open and closed issues first, in case it was already asked.
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: The feature, setting, recipe or change you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? What problem does it solve?
+      description: What is hard, slow or missing today, and how this would help you play.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Other ideas or ways around it (optional)
+  - type: textarea
+    id: mockup
+    attributes:
+      label: Mockup or screenshots (optional)
+      description: A sketch, or a screenshot of something similar from another mod.

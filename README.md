@@ -32,6 +32,10 @@ This repo is E-Tech and only E-Tech. The third-party mod work that used to live 
 - `Projects\Factorio (Patched-mods) 2.1.9\` — the one home for third-party mods locally patched for the current Factorio version. Root holds only what is **actively in use** (that is what `install-mods.bat` distributes), `Archived\` holds retired and superseded builds, and `PATCH-NOTES.txt` records what each patch changes and why. Shared as a folder, which is why it is not nested inside this repo. The name carries the game version and will change — refer to it by description, not by literal path.
 - `Projects\Archive\Factorio (ModUpdateCode)\` — the 2.0→2.1 mod-set migration archive: original 2.0.77 mods, dated snapshots, and the README with the full API fix catalog.
 
+## Contributing
+
+Bugs, ideas and pull requests: see [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and, for anything that can break a server, [SECURITY.md](SECURITY.md).
+
 ## Useful reading if you're here to learn
 
 - [`E-Tech/data-final-fixes.lua`](E-Tech/data-final-fixes.lua) — data-stage recipe patching with fingerprint guards so it never fights other overhaul mods
@@ -40,6 +44,6 @@ This repo is E-Tech and only E-Tech. The third-party mod work that used to live 
 
 ## License
 
-**Public domain** ([LICENSE.txt](E-Tech/LICENSE.txt)) — copy, modify, redistribute, fork, sell, no attribution required, no warranty.
+**Public domain** ([LICENSE.md](LICENSE.md), shipped in the mod as [LICENSE.txt](E-Tech/LICENSE.txt)) — copy, modify, redistribute, fork, sell, no attribution required, no warranty.
 
 Exception: third-party content ported into the mod keeps its original license, documented in [LICENSE-third-party.txt](E-Tech/LICENSE-third-party.txt) (currently: Gleba uranium bacteria from *Simple Gleba Uranium* by cindersash, MIT; teleporter pads under `E-Tech/teleporters/` from *Teleporters* by Klonan, LGPLv3).

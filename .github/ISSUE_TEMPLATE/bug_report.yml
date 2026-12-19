@@ -1,0 +1,84 @@
+name: Bug report
+description: Something in E-Tech is broken, crashes or does the wrong thing.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! The more of this form you fill in, the faster the bug can be found.
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Did you search first?
+      options:
+        - label: I searched the existing issues (open and closed) and this bug is not there yet.
+          required: true
+  - type: input
+    id: etech-version
+    attributes:
+      label: E-Tech version
+      description: From the in-game Mods list, or the zip name in your `mods` folder.
+      placeholder: 0.33.0
+    validations:
+      required: true
+  - type: input
+    id: factorio-version
+    attributes:
+      label: Factorio version
+      description: Shown at the bottom right of the main menu.
+      placeholder: 2.1.9
+    validations:
+      required: true
+  - type: dropdown
+    id: side
+    attributes:
+      label: Single player or multiplayer?
+      options:
+        - Single player
+        - Multiplayer (hosted from the game)
+        - Dedicated server
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Other mods
+      description: At least AAI Industry, Krastorio 2, Space Age, Factorissimo and anything else you think matters. The `mod-list.json` in your `mods` folder is fine too.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Place a ...
+        2. Open ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include any error message you saw, word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (factorio-current.log)
+      description: |
+        `factorio-current.log` is in your Factorio user data folder (`%APPDATA%\Factorio` on Windows,
+        `~/.factorio` on Linux, `~/Library/Application Support/factorio` on macOS). After a crash, use
+        `factorio-previous.log` instead. Drag the file into this box.
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or save (optional)
+      description: Drag pictures, a short video or a zipped save into this box.
